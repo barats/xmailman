@@ -132,12 +132,13 @@ func (s *Server) handleAdminLists(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if r.Method == http.MethodPost {
 		var body struct {
-			ListName        string `json:"list_name"`
-			Domain          string `json:"domain"`
-			ListType        string `json:"list_type"`
-			Description     string `json:"description"`
-			FirstOwnerEmail string `json:"first_owner_email"`
-			Moderation      bool   `json:"moderation"`
+			ListName        string               `json:"list_name"`
+			Domain          string               `json:"domain"`
+			ListType        string               `json:"list_type"`
+			Description     string               `json:"description"`
+			FirstOwnerEmail string               `json:"first_owner_email"`
+			ModerationMode  model.ModerationMode `json:"moderation_mode"`
+			Moderation      *bool                `json:"moderation"` // deprecated compatibility input
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "invalid request body"})
@@ -152,6 +153,27 @@ func (s *Server) handleAdminLists(w http.ResponseWriter, r *http.Request) {
 		}
 		if listType != model.ListTypeDiscussion && listType != model.ListTypeNewsletter {
 			writeJSON(w, 400, map[string]string{"error": "list type must be discussion or newsletter"})
+			return
+		}
+		mode := body.ModerationMode
+		if body.Moderation != nil {
+			w.Header().Set("Warning", `299 - "moderation is deprecated; use moderation_mode"`)
+			s.Logger.Warn("deprecated moderation setting; use moderation_mode", "list", listName+"@"+domain)
+			if mode == "" {
+				if *body.Moderation {
+					mode = model.ModerationAll
+				} else {
+					mode = model.ModerationOff
+				}
+			}
+		}
+		if mode == "" {
+			mode = model.ModerationOff
+		}
+		switch mode {
+		case model.ModerationOff, model.ModerationFirstPost, model.ModerationAll:
+		default:
+			writeJSON(w, 400, map[string]string{"error": "moderation_mode must be off, first_post, or all"})
 			return
 		}
 		d, err := s.Store.GetDomain(ctx, domain)
@@ -169,9 +191,9 @@ func (s *Server) handleAdminLists(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]string{"error": "failed to create list"})
 			return
 		}
-		if listType == model.ListTypeDiscussion && body.Moderation {
+		if listType == model.ListTypeDiscussion && mode != model.ModerationOff {
 			settings := l.Settings
-			settings.ModerationEnabled = true
+			settings.ModerationMode = mode
 			if err := s.Store.UpdateListSettings(ctx, l.ID, settings); err != nil {
 				s.Logger.Error("admin set moderation", "error", err)
 			}

@@ -40,12 +40,13 @@ Captured from a live instance seeded with demo data — reproduce them with
   writing to `listname+role@domain`
 - Double opt-in subscription confirmation; open / moderated / closed
   subscription policies
-- Per-list settings: moderation, subject prefix, footer, digest frequency,
-  reply-to mode, max message size, attachment policy, archive retention,
-  and configurable welcome/goodbye/notice emails
+- Per-list settings: moderation mode (off, first post, or all posts), subject
+  prefix, footer, digest frequency, reply-to mode, max message size, attachment
+  policy, archive retention, and configurable welcome/goodbye/notice emails
 
 **Moderation & roles**
-- Held-message moderation (approve / reject / discard) from email, CLI, and web
+- Held-message moderation (approve / reject / discard) from email, CLI, and web,
+  plus optional first-post moderation for new discussion subscribers
 - Roles: **Owner**, **Moderator**, **Designated Sender** (newsletter allowlist),
   and instance-wide **Administrator** — the web console surfaces what you can do
 - Immutable audit trail of every privileged action, surfaced on the web and CLI
@@ -174,7 +175,7 @@ of environment variable names.
 - [`CONTEXT.md`](CONTEXT.md) — the domain model and glossary (Subscriber,
   Subscription, List Role, Held Message, …)
 - [`docs/PLAN.md`](docs/PLAN.md) — build history and roadmap
-- [`docs/adr/`](docs/adr/) — 28 architecture decision records
+- [`docs/adr/`](docs/adr/) — 29 architecture decision records
 - [`validate/README.md`](validate/README.md) — MTA validation harnesses
 - [`SECURITY.md`](SECURITY.md) — security policy and reporting
 

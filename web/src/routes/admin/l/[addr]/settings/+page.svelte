@@ -106,19 +106,16 @@
 			<h2 class="text-lg font-semibold">Posting & delivery</h2>
 			<div class="mt-2 divide-y">
 				{#if data.list_type === 'discussion'}
-					<label class="flex items-center justify-between gap-4 py-3">
-						<div>
-							<p class="text-sm font-medium">Moderation</p>
-							<p class="text-sm text-muted-foreground">
-								Hold all posts for approval instead of delivering subscriber posts directly.
-							</p>
+					<div class="grid gap-4 py-3 sm:grid-cols-2">
+						<div class="space-y-1.5">
+							<Label for="moderation-mode">Moderation</Label>
+							<Select id="moderation-mode" bind:value={data.settings.moderation_mode}>
+								<option value="off">Off · subscribers post directly</option>
+								<option value="first_post">First post only · hold new subscribers' first post</option>
+								<option value="all">All posts · hold every post for approval</option>
+							</Select>
 						</div>
-						<input
-							type="checkbox"
-							class="size-4"
-							bind:checked={data.settings.moderation_enabled}
-						/>
-					</label>
+					</div>
 				{/if}
 				<label class="flex items-center justify-between gap-4 py-3">
 					<div>

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/barats/xmailman/internal/model"
 )
 
 // TestMyHeldPosts verifies the sender held-status view: an authenticated
@@ -16,7 +18,7 @@ func TestMyHeldPosts(t *testing.T) {
 	ctx := context.Background()
 	disc := setupList(t, st)
 	settings := disc.Settings
-	settings.ModerationEnabled = true
+	settings.ModerationMode = model.ModerationAll
 	if err := st.UpdateListSettings(ctx, disc.ID, settings); err != nil {
 		t.Fatal(err)
 	}

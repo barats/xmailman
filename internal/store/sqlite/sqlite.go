@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"time"
@@ -105,7 +106,14 @@ func (s *Store) migrate() error {
 //   - ADR 0026: archive rows predating clean-text search get their body_text
 //     extracted (and the FTS row re-indexed) so old posts become searchable
 //     by content.
+//   - ADR 0029: active/disabled subscriptions with archived posts get
+//     first_post_at backfilled, so enabling first-post moderation on an
+//     existing list does not hold established senders.
 func (s *Store) backfillMigrations() error {
+	if err := s.migrateModerationModes(); err != nil {
+		return err
+	}
+
 	var lists []model.List
 	if err := s.db.Find(&lists).Error; err != nil {
 		return fmt.Errorf("backfill lists: %w", err)
@@ -132,7 +140,88 @@ func (s *Store) backfillMigrations() error {
 			return fmt.Errorf("backfill archive fts %d: %w", e.ID, err)
 		}
 	}
+	if err := s.db.Exec(`
+		UPDATE subscriptions
+		SET first_post_at = (
+			SELECT MIN(a.received_at)
+			FROM archive_entries a
+			JOIN subscribers s ON s.id = subscriptions.subscriber_id
+			WHERE a.list_id = subscriptions.list_id
+			  AND lower(a.from_addr) = lower(s.email)
+			  AND julianday(a.received_at) >= julianday(subscriptions.created_at)
+		)
+		WHERE first_post_at IS NULL
+		  AND status IN ('active', 'disabled')
+		  AND EXISTS (
+			SELECT 1
+			FROM archive_entries a
+			JOIN subscribers s ON s.id = subscriptions.subscriber_id
+			WHERE a.list_id = subscriptions.list_id
+			  AND lower(a.from_addr) = lower(s.email)
+			  AND julianday(a.received_at) >= julianday(subscriptions.created_at)
+		)`).Error; err != nil {
+		return fmt.Errorf("backfill first posts: %w", err)
+	}
 	return nil
+}
+
+// migrateModerationModes converts the legacy moderation_enabled boolean in
+// stored ListSettings JSON to the moderation_mode enum (ADR 0029):
+// true -> all, false/absent -> off. Rows that already have a valid
+// moderation_mode are left untouched.
+func (s *Store) migrateModerationModes() error {
+	var rows []struct {
+		ID       int64
+		Settings string
+	}
+	if err := s.db.Table("lists").Select("id, settings").Scan(&rows).Error; err != nil {
+		return fmt.Errorf("read list settings for moderation migration: %w", err)
+	}
+	for _, row := range rows {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(row.Settings), &raw); err != nil {
+			return fmt.Errorf("parse list settings %d: %w", row.ID, err)
+		}
+		if raw == nil {
+			raw = map[string]json.RawMessage{}
+		}
+		if modeRaw, ok := raw["moderation_mode"]; ok {
+			var mode model.ModerationMode
+			if err := json.Unmarshal(modeRaw, &mode); err == nil && validModerationMode(mode) {
+				continue
+			}
+		}
+		mode := model.ModerationOff
+		if enabledRaw, ok := raw["moderation_enabled"]; ok {
+			var enabled bool
+			if err := json.Unmarshal(enabledRaw, &enabled); err == nil && enabled {
+				mode = model.ModerationAll
+			}
+		}
+		modeJSON, err := json.Marshal(mode)
+		if err != nil {
+			return fmt.Errorf("encode moderation mode for list %d: %w", row.ID, err)
+		}
+		raw["moderation_mode"] = modeJSON
+		delete(raw, "moderation_enabled")
+		settingsJSON, err := json.Marshal(raw)
+		if err != nil {
+			return fmt.Errorf("encode settings for list %d: %w", row.ID, err)
+		}
+		if err := s.db.Exec("UPDATE lists SET settings = ? WHERE id = ?", string(settingsJSON), row.ID).Error; err != nil {
+			return fmt.Errorf("update moderation mode for list %d: %w", row.ID, err)
+		}
+	}
+	return nil
+}
+
+func validModerationMode(mode model.ModerationMode) bool {
+	switch mode {
+	case model.ModerationOff, model.ModerationFirstPost, model.ModerationAll:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Store) Close() error {
@@ -568,6 +657,14 @@ func (s *Store) ConfirmSubscription(ctx context.Context, subID int64, status mod
 func (s *Store) IncrementBounceCount(ctx context.Context, subID int64) error {
 	return s.db.WithContext(ctx).Model(&model.Subscription{}).Where("id = ?", subID).
 		UpdateColumn("bounce_count", gorm.Expr("bounce_count + 1")).Error
+}
+
+// MarkFirstPost records when a subscription's first accepted post was
+// archived. An existing timestamp is left untouched (idempotent).
+func (s *Store) MarkFirstPost(ctx context.Context, subID int64, at time.Time) error {
+	return s.db.WithContext(ctx).Model(&model.Subscription{}).
+		Where("id = ? AND first_post_at IS NULL", subID).
+		Update("first_post_at", at).Error
 }
 
 func (s *Store) DeleteSubscription(ctx context.Context, listID, subscriberID int64) error {

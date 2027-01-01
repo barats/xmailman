@@ -152,7 +152,7 @@ func TestAdminCreateList(t *testing.T) {
 	// Create a discussion list with a designated first owner and moderation on.
 	bob := makeSubscriber(t, st, "bob@example.com")
 	resp, body = do(t, baseURL, "POST", "/api/console/admin/lists",
-		`{"list_name":"team","domain":"example.com","list_type":"discussion","first_owner_email":"bob@example.com","moderation":true}`, adminCookies)
+		`{"list_name":"team","domain":"example.com","list_type":"discussion","first_owner_email":"bob@example.com","moderation_mode":"all"}`, adminCookies)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create list 2 status = %d, want 201; body=%s", resp.StatusCode, body)
 	}
@@ -160,8 +160,22 @@ func TestAdminCreateList(t *testing.T) {
 	if ok, _ := st.IsOwner(ctx, team.ID, bob.ID); !ok {
 		t.Errorf("specified first owner not assigned")
 	}
-	if !team.Settings.ModerationEnabled {
+	if team.Settings.ModerationMode != model.ModerationAll {
 		t.Errorf("moderation not enabled for discussion list")
+	}
+
+	// Legacy moderation boolean is accepted with a deprecation warning.
+	resp, body = do(t, baseURL, "POST", "/api/console/admin/lists",
+		`{"list_name":"legacy","domain":"example.com","list_type":"discussion","moderation":true}`, adminCookies)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create legacy moderation list status = %d, want 201; body=%s", resp.StatusCode, body)
+	}
+	if warning := resp.Header.Get("Warning"); !strings.Contains(warning, "moderation is deprecated") {
+		t.Errorf("missing deprecation Warning header: %q", warning)
+	}
+	legacy, _ := st.GetList(ctx, "legacy", "example.com")
+	if legacy.Settings.ModerationMode != model.ModerationAll {
+		t.Errorf("legacy moderation = %q, want all", legacy.Settings.ModerationMode)
 	}
 
 	// Duplicate address is 409.

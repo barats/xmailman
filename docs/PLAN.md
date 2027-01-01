@@ -332,6 +332,21 @@ passwordless web UI. See `CONTEXT.md` for the domain language and `docs/adr/` fo
   and defaults covered.
 - ADR 0027.
 
+### Phase 17 — First-post moderation — done
+- New per-list Discussion setting `moderation_mode` (`off`, `first_post`, or
+  `all`; default off), replacing the boolean `moderation_enabled`. Existing
+  stored list settings migrate automatically: `true` → `all`, false/absent →
+  `off`. Deprecated `moderation_enabled` / `--moderate` / admin `moderation`
+  inputs are accepted with warnings for one transition period.
+- `first_post` holds posts from active Subscribers until their first post is
+  accepted; Owners, Moderators, and Designated Senders are exempt.
+- `Subscription.FirstPostAt` records the first accepted post; approving a held
+  first post establishes the sender automatically. Existing active/disabled
+  subscriptions are backfilled from the archive at startup.
+- Exposed in the settings console, public list info, and `list create
+  --moderation-mode` / `list config` / `list info`.
+- ADR 0029.
+
 ## Next
 
 ### Launch (open source) — done

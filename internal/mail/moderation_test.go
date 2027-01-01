@@ -42,7 +42,7 @@ func moderationFixture(t *testing.T) (*sqlite.Store, *LMTPServer, *Pipeline, *mo
 	d, _ := s.CreateDomain(ctx, "example.com", "")
 	l, _ := s.CreateList(ctx, "dev", d.ID, "example.com", "", model.ListTypeDiscussion)
 	settings := l.Settings
-	settings.ModerationEnabled = true
+	settings.ModerationMode = model.ModerationAll
 	if err := s.UpdateListSettings(ctx, l.ID, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -192,6 +192,177 @@ func TestModerateDiscard(t *testing.T) {
 	}
 	if after := len(queuedRecipients(t, s, ctx)); after != before {
 		t.Errorf("discard enqueued messages: before=%d after=%d, want no change", before, after)
+	}
+}
+
+// firstPostFixture sets up an in-memory discussion list with first-post
+// moderation enabled.
+func firstPostFixture(t *testing.T) (*sqlite.Store, *Pipeline, *model.List) {
+	t.Helper()
+	s, err := sqlite.OpenInMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	d, _ := s.CreateDomain(ctx, "example.com", "")
+	l, _ := s.CreateList(ctx, "dev", d.ID, "example.com", "", model.ListTypeDiscussion)
+	settings := l.Settings
+	settings.ModerationMode = model.ModerationFirstPost
+	if err := s.UpdateListSettings(ctx, l.ID, settings); err != nil {
+		t.Fatal(err)
+	}
+	return s, &Pipeline{Store: s, WebBaseURL: "https://lists.example.com"}, l
+}
+
+// activateSubscriber creates an active subscription for email on l.
+func activateSubscriber(t *testing.T, s *sqlite.Store, l *model.List, email string) *model.Subscriber {
+	t.Helper()
+	ctx := context.Background()
+	sub, err := s.GetOrCreateSubscriber(ctx, email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscr, err := s.CreateSubscription(ctx, l.ID, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSubscriptionStatus(ctx, subscr.ID, model.SubscriptionStatusActive); err != nil {
+		t.Fatal(err)
+	}
+	return sub
+}
+
+func TestFirstPostModerationApproveEstablishesSender(t *testing.T) {
+	s, p, l := firstPostFixture(t)
+	ctx := context.Background()
+	bob := activateSubscriber(t, s, l, "bob@example.com")
+
+	first := []byte("From: bob@example.com\r\nTo: dev@example.com\r\nSubject: first\r\n\r\nhello\r\n")
+	if err := p.ProcessPost(ctx, "dev", "example.com", bob.Email, first); err != nil {
+		t.Fatalf("ProcessPost(first): %v", err)
+	}
+	held, _ := s.ListHeldMessages(ctx, l.ID)
+	if len(held) != 1 {
+		t.Fatalf("len(held) = %d, want 1", len(held))
+	}
+	subscr, _ := s.GetSubscription(ctx, l.ID, bob.ID)
+	if subscr.FirstPostAt != nil {
+		t.Errorf("FirstPostAt set before approval")
+	}
+
+	if err := p.ApproveHeld(ctx, held[0].ID, model.AuditActor{Kind: model.AuditActorCLI, Detail: "test"}); err != nil {
+		t.Fatalf("ApproveHeld: %v", err)
+	}
+	subscr, _ = s.GetSubscription(ctx, l.ID, bob.ID)
+	if subscr.FirstPostAt == nil {
+		t.Fatalf("FirstPostAt not set after approving first post")
+	}
+	archive, _ := s.ListArchive(ctx, l.ID, 10, 0)
+	if len(archive) != 1 {
+		t.Fatalf("archive entries = %d, want 1", len(archive))
+	}
+
+	second := []byte("From: bob@example.com\r\nTo: dev@example.com\r\nSubject: second\r\n\r\nhello again\r\n")
+	if err := p.ProcessPost(ctx, "dev", "example.com", bob.Email, second); err != nil {
+		t.Fatalf("ProcessPost(second): %v", err)
+	}
+	held, _ = s.ListHeldMessages(ctx, l.ID)
+	if len(held) != 0 {
+		t.Errorf("second post held after sender was approved")
+	}
+	archive, _ = s.ListArchive(ctx, l.ID, 10, 0)
+	if len(archive) != 2 {
+		t.Errorf("archive entries = %d, want 2", len(archive))
+	}
+}
+
+func TestFirstPostModerationRejectKeepsSenderUnapproved(t *testing.T) {
+	s, p, l := firstPostFixture(t)
+	ctx := context.Background()
+	carol := activateSubscriber(t, s, l, "carol@example.com")
+
+	raw := []byte("From: carol@example.com\r\nTo: dev@example.com\r\nSubject: no\r\n\r\nbody\r\n")
+	if err := p.ProcessPost(ctx, "dev", "example.com", carol.Email, raw); err != nil {
+		t.Fatal(err)
+	}
+	held, _ := s.ListHeldMessages(ctx, l.ID)
+	if err := p.RejectHeld(ctx, held[0].ID, model.AuditActor{Kind: model.AuditActorCLI, Detail: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	subscr, _ := s.GetSubscription(ctx, l.ID, carol.ID)
+	if subscr.FirstPostAt != nil {
+		t.Errorf("FirstPostAt set after rejecting first post")
+	}
+}
+
+func TestFirstPostModerationRejectsPendingSubscriber(t *testing.T) {
+	s, p, l := firstPostFixture(t)
+	ctx := context.Background()
+	sub, _ := s.GetOrCreateSubscriber(ctx, "pending@example.com")
+	if _, err := s.CreateSubscription(ctx, l.ID, sub.ID); err != nil { // pending
+		t.Fatal(err)
+	}
+
+	raw := []byte("From: pending@example.com\r\nTo: dev@example.com\r\nSubject: early\r\n\r\nbody\r\n")
+	if err := p.ProcessPost(ctx, "dev", "example.com", sub.Email, raw); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := s.ListHeldMessages(ctx, l.ID); len(held) != 0 {
+		t.Errorf("pending subscriber's post was held, want rejected")
+	}
+	if archive, _ := s.ListArchive(ctx, l.ID, 10, 0); len(archive) != 0 {
+		t.Errorf("pending subscriber's post was archived")
+	}
+}
+
+func TestFirstPostModerationSkipsModerator(t *testing.T) {
+	s, p, l := firstPostFixture(t)
+	ctx := context.Background()
+	mod := activateSubscriber(t, s, l, "mod@example.com")
+	if err := s.AddModerator(ctx, l.ID, mod.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := []byte("From: mod@example.com\r\nTo: dev@example.com\r\nSubject: announcement\r\n\r\nbody\r\n")
+	if err := p.ProcessPost(ctx, "dev", "example.com", mod.Email, raw); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := s.ListHeldMessages(ctx, l.ID); len(held) != 0 {
+		t.Errorf("moderator's post was held, want accepted")
+	}
+	if archive, _ := s.ListArchive(ctx, l.ID, 10, 0); len(archive) != 1 {
+		t.Errorf("archive entries = %d, want 1", len(archive))
+	}
+}
+
+func TestPostBeforeFirstPostModeEstablishesSender(t *testing.T) {
+	s, p, l := firstPostFixture(t)
+	ctx := context.Background()
+	settings := l.Settings
+	settings.ModerationMode = model.ModerationOff
+	if err := s.UpdateListSettings(ctx, l.ID, settings); err != nil {
+		t.Fatal(err)
+	}
+	bob := activateSubscriber(t, s, l, "bob@example.com")
+
+	raw := []byte("From: bob@example.com\r\nTo: dev@example.com\r\nSubject: before\r\n\r\nbody\r\n")
+	if err := p.ProcessPost(ctx, "dev", "example.com", bob.Email, raw); err != nil {
+		t.Fatal(err)
+	}
+	subscr, _ := s.GetSubscription(ctx, l.ID, bob.ID)
+	if subscr.FirstPostAt == nil {
+		t.Fatalf("FirstPostAt not set for accepted post while setting was off")
+	}
+
+	settings.ModerationMode = model.ModerationFirstPost
+	if err := s.UpdateListSettings(ctx, l.ID, settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ProcessPost(ctx, "dev", "example.com", bob.Email, raw); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := s.ListHeldMessages(ctx, l.ID); len(held) != 0 {
+		t.Errorf("established sender's post was held after enabling first-post moderation")
 	}
 }
 

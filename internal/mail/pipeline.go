@@ -37,29 +37,22 @@ func (p *Pipeline) ProcessPost(ctx context.Context, listName, domain, senderAddr
 		return p.rejectMessage(ctx, l, senderAddr, reason)
 	}
 
-	// Determine sender authorization.
-	sub, err := p.Store.GetSubscriber(ctx, senderAddr)
-	isSubscriber := err == nil && sub != nil
-	if isSubscriber {
-		_, subErr := p.Store.GetSubscription(ctx, l.ID, sub.ID)
-		isSubscriber = subErr == nil
-	}
-
-	isOwner := false
-	isDesignatedSender := false
-	if isSubscriber {
-		isOwner, _ = p.Store.IsOwner(ctx, l.ID, sub.ID)
-		isDesignatedSender, _ = p.Store.IsDesignatedSender(ctx, l.ID, sub.ID)
-	} else {
-		// Check by email for non-subscribers (owners may not be subscribed).
-		if s, err := p.Store.GetSubscriber(ctx, senderAddr); err == nil {
-			isOwner, _ = p.Store.IsOwner(ctx, l.ID, s.ID)
-			isDesignatedSender, _ = p.Store.IsDesignatedSender(ctx, l.ID, s.ID)
+	// Determine the sender's posting standing. Only an active subscription
+	// counts as membership for posting; roles may also belong to a known
+	// subscriber who is not actively subscribed (e.g. newsletter owners).
+	poster := Poster{}
+	if sub, subErr := p.Store.GetSubscriber(ctx, senderAddr); subErr == nil && sub != nil {
+		if subscription, err := p.Store.GetSubscription(ctx, l.ID, sub.ID); err == nil {
+			poster.ActiveSubscriber = subscription.Status == model.SubscriptionStatusActive
+			poster.HasAcceptedPost = subscription.FirstPostAt != nil
 		}
+		poster.IsOwner, _ = p.Store.IsOwner(ctx, l.ID, sub.ID)
+		poster.IsModerator, _ = p.Store.IsModerator(ctx, l.ID, sub.ID)
+		poster.IsDesignatedSender, _ = p.Store.IsDesignatedSender(ctx, l.ID, sub.ID)
 	}
 
 	// Apply posting policy.
-	action := DecidePostAction(*l, isSubscriber, isOwner, isDesignatedSender)
+	action := DecidePostAction(*l, poster)
 
 	switch action {
 	case PostActionAccept:
@@ -142,6 +135,17 @@ func (p *Pipeline) deliverToList(ctx context.Context, l *model.List, senderAddr 
 	bodyText := mailparse.ExtractText(rawMsg)
 	if err := p.Store.ArchiveMessage(ctx, l.ID, msgID, subject, senderAddr, rawMsg, threadID, bodyText); err != nil {
 		return fmt.Errorf("archive message: %w", err)
+	}
+
+	// Record the sender's first accepted post for first-post moderation. Only
+	// an active subscription can establish membership.
+	if sub, err := p.Store.GetSubscriber(ctx, senderAddr); err == nil && sub != nil {
+		if subscription, err := p.Store.GetSubscription(ctx, l.ID, sub.ID); err == nil &&
+			subscription.Status == model.SubscriptionStatusActive && subscription.FirstPostAt == nil {
+			if err := p.Store.MarkFirstPost(ctx, subscription.ID, time.Now()); err != nil {
+				return fmt.Errorf("mark first post: %w", err)
+			}
+		}
 	}
 
 	// Get all active subscriptions.
@@ -252,6 +256,9 @@ func (p *Pipeline) notifyModerators(ctx context.Context, l *model.List, held *mo
 		"To reject, reply with: reject\n"+
 		"To discard, reply with: discard\n\n"+
 		"The original message is attached.", held.Sender, l.Address(), held.Subject)
+	if l.Settings.ModerationMode == model.ModerationFirstPost {
+		bodyText += "\n\nThis list holds first posts from new members. Approving this message will allow this sender to post without first-post moderation."
+	}
 
 	for _, to := range emails {
 		if err := p.Store.Enqueue(ctx, l.ID, l.Address(), to,

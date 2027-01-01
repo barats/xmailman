@@ -46,6 +46,12 @@
 	let phase: 'idle' | 'sending' | 'sent' | 'error' = $state('idle');
 	let formError = $state('');
 
+	function moderationLabel(mode: string): string {
+		if (mode === 'all') return 'All posts';
+		if (mode === 'first_post') return 'First post only';
+		return 'Off';
+	}
+
 	async function doSubscribe() {
 		phase = 'sending';
 		formError = '';
@@ -84,7 +90,7 @@
 		</div>
 		<div>
 			<dt class="text-muted-foreground">Moderation</dt>
-			<dd class="font-medium">{info.moderation_enabled ? 'On' : 'Off'}</dd>
+			<dd class="font-medium">{moderationLabel(info.moderation_mode)}</dd>
 		</div>
 		<div>
 			<dt class="text-muted-foreground">Digest</dt>

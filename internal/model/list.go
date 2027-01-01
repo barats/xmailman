@@ -8,8 +8,9 @@ import (
 // ListSettings holds per-list configuration. All fields have sensible defaults
 // applied when a list is created. Serialized as JSON in the database.
 type ListSettings struct {
-	// Discussion: moderation toggle. Newsletter: unused.
-	ModerationEnabled bool `json:"moderation_enabled"`
+	// Discussion: posting moderation mode (off, first_post, or all).
+	// Newsletter: unused.
+	ModerationMode ModerationMode `json:"moderation_mode"`
 
 	// Subject prefix, e.g., "[dev]". Empty string means no prefix.
 	SubjectPrefix string `json:"subject_prefix"`
@@ -65,6 +66,7 @@ type ListSettings struct {
 func DefaultListSettings(listType ListType) ListSettings {
 	s := ListSettings{
 		SubjectPrefix:          "", // set by caller based on list name
+		ModerationMode:         ModerationOff,
 		FooterEnabled:          true,
 		MaxMessageSize:         0, // no enforced total cap by default (ADR 0025)
 		AllowAttachments:       true,
@@ -79,10 +81,6 @@ func DefaultListSettings(listType ListType) ListSettings {
 		OwnerAutoDisableNotice: false,
 		BounceThreshold:        5,
 		HeldExpiryDays:         14,
-	}
-
-	if listType == ListTypeDiscussion {
-		s.ModerationEnabled = false
 	}
 
 	return s
