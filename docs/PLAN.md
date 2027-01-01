@@ -332,6 +332,14 @@ passwordless web UI. See `CONTEXT.md` for the domain language and `docs/adr/` fo
   and defaults covered.
 - ADR 0027.
 
+### Custom CSS and assets — done
+- Optional `web.custom_css` (local CSS file served at `/custom.css` and linked
+  after the embedded stylesheet) and `web.custom_assets_dir` (read-only
+  directory served under `/custom/`, no directory listing).
+- Paths validated at startup; files served with `Cache-Control: no-cache` and
+  read per request; only GET/HEAD allowed.
+- ADR 0030.
+
 ## Next
 
 ### Launch (open source) — done

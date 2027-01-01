@@ -149,6 +149,14 @@ func (s *Server) injectHead(h string, siteName string, seo seoTags) string {
 			h = setTag(h, m.attr, "", `<meta `+m.attr+` content="`+html.EscapeString(m.content)+`">`)
 		}
 	}
+	if s.Config.Web.CustomCSS != "" {
+		tag := `<link rel="stylesheet" href="` + customCSSPath + `">`
+		if i := strings.Index(h, "</head>"); i >= 0 {
+			h = h[:i] + tag + h[i:]
+		} else {
+			h += tag
+		}
+	}
 	return h
 }
 
