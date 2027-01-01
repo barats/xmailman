@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	netmail "net/mail"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,8 @@ const (
 	// server. Stale data is cosmetic — the subscribe write path re-checks the
 	// DB server-side.
 	publicCacheMaxAge = 60
+	customCSSPath     = "/custom.css"
+	customAssetsPath  = "/custom/"
 )
 
 type contextKey string
@@ -95,7 +98,8 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger, pipeline *xmai
 func (s *Server) composeHandler(mux *http.ServeMux, webFS []fs.FS) http.Handler {
 	spa := s.spaHandler(webFS)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/health" {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/health" ||
+			r.URL.Path == customCSSPath || strings.HasPrefix(r.URL.Path, customAssetsPath) {
 			mux.ServeHTTP(w, r)
 			return
 		}
@@ -158,6 +162,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/health", s.handleHealth)
+	mux.HandleFunc(customCSSPath, s.handleCustomCSS)
+	mux.Handle(customAssetsPath, s.customAssetsHandler())
 	mux.HandleFunc("/api/web-status", s.handleWebStatus)
 	mux.HandleFunc("/api/lists", s.handleLists)
 	mux.HandleFunc("/api/lists/", s.handleListDetail)
@@ -169,6 +175,55 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/me/subscriptions/", s.requireAuth(s.handleMySubscription))
 	s.registerConsoleRoutes(mux)
 	s.registerAdminRoutes(mux)
+}
+
+// handleCustomCSS serves the operator-supplied stylesheet configured by
+// web.custom_css. It is read per request so edits do not need a restart.
+func (s *Server) handleCustomCSS(w http.ResponseWriter, r *http.Request) {
+	if s.Config.Web.CustomCSS == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	f, err := os.Open(s.Config.Web.CustomCSS)
+	if err != nil {
+		s.Logger.Error("open custom css", "path", s.Config.Web.CustomCSS, "error", err)
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+// customAssetsHandler serves web.custom_assets_dir read-only under /custom/.
+// Directories are never listed or served; individual files are revalidated.
+func (s *Server) customAssetsHandler() http.Handler {
+	if s.Config.Web.CustomAssetsDir == "" {
+		return http.NotFoundHandler()
+	}
+	fileServer := http.StripPrefix(customAssetsPath, http.FileServer(http.Dir(s.Config.Web.CustomAssetsDir)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		fileServer.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

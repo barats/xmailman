@@ -61,6 +61,12 @@ type WebConfig struct {
 	// SiteName is the instance name shown in page titles, the web UI
 	// header/footer, and social tags. Defaults to "xMailman".
 	SiteName string `yaml:"site_name"`
+	// CustomCSS is an optional local stylesheet served at /custom.css and
+	// linked into the SPA shell after the embedded stylesheet.
+	CustomCSS string `yaml:"custom_css"`
+	// CustomAssetsDir is an optional local directory served read-only under
+	// /custom/ for assets referenced by CustomCSS.
+	CustomAssetsDir string `yaml:"custom_assets_dir"`
 }
 
 type RateLimitConfig struct {
@@ -202,6 +208,8 @@ func applyEnvOverrides(cfg *Config) {
 	setBoolFromEnv(envPrefix+"SMTP_TLS_INSECURE_SKIP_VERIFY", &cfg.SMTP.TLSInsecureSkipVerify)
 	setStrFromEnv(envPrefix+"WEB_BASE_URL", &cfg.Web.BaseURL)
 	setStrFromEnv(envPrefix+"WEB_SITE_NAME", &cfg.Web.SiteName)
+	setStrFromEnv(envPrefix+"WEB_CUSTOM_CSS", &cfg.Web.CustomCSS)
+	setStrFromEnv(envPrefix+"WEB_CUSTOM_ASSETS_DIR", &cfg.Web.CustomAssetsDir)
 	setIntFromEnv(envPrefix+"RATE_LIMITS_SUBSCRIBE_PER_HOUR", &cfg.RateLimits.SubscribePerHour)
 	setIntFromEnv(envPrefix+"RATE_LIMITS_MAGIC_LINK_PER_HOUR", &cfg.RateLimits.MagicLinkPerHour)
 	setIntFromEnv(envPrefix+"RATE_LIMITS_MAGIC_LINK_PER_IP_PER_HOUR", &cfg.RateLimits.MagicLinkPerIPPerHour)
@@ -241,6 +249,24 @@ func (c *Config) Validate() error {
 	}
 	if !strings.HasPrefix(c.Web.BaseURL, "http://") && !strings.HasPrefix(c.Web.BaseURL, "https://") {
 		return fmt.Errorf("web.base_url must start with http:// or https://")
+	}
+	if c.Web.CustomCSS != "" {
+		info, err := os.Stat(c.Web.CustomCSS)
+		if err != nil {
+			return fmt.Errorf("web.custom_css: %w", err)
+		}
+		if info.IsDir() {
+			return fmt.Errorf("web.custom_css must be a file: %s", c.Web.CustomCSS)
+		}
+	}
+	if c.Web.CustomAssetsDir != "" {
+		info, err := os.Stat(c.Web.CustomAssetsDir)
+		if err != nil {
+			return fmt.Errorf("web.custom_assets_dir: %w", err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("web.custom_assets_dir must be a directory: %s", c.Web.CustomAssetsDir)
+		}
 	}
 	switch c.SMTP.TLS {
 	case "none", "starttls", "starttls-required", "implicit":

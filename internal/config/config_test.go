@@ -197,6 +197,81 @@ func TestGenerateDefaultConfig(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_CustomTheme(t *testing.T) {
+	yaml := `
+web:
+  base_url: "https://lists.example.com"
+  custom_css: "/etc/xmailman/custom.css"
+  custom_assets_dir: "/etc/xmailman/assets"
+`
+	cfg, err := LoadFromBytes([]byte(yaml))
+	if err != nil {
+		t.Fatalf("LoadFromBytes returned error: %v", err)
+	}
+	if cfg.Web.CustomCSS != "/etc/xmailman/custom.css" {
+		t.Errorf("Web.CustomCSS = %q", cfg.Web.CustomCSS)
+	}
+	if cfg.Web.CustomAssetsDir != "/etc/xmailman/assets" {
+		t.Errorf("Web.CustomAssetsDir = %q", cfg.Web.CustomAssetsDir)
+	}
+
+	t.Setenv("XMAILMAN_WEB_CUSTOM_CSS", "/env/custom.css")
+	t.Setenv("XMAILMAN_WEB_CUSTOM_ASSETS_DIR", "/env/assets")
+	cfg, err = LoadFromBytes([]byte("web:\n  base_url: \"https://lists.example.com\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Web.CustomCSS != "/env/custom.css" || cfg.Web.CustomAssetsDir != "/env/assets" {
+		t.Errorf("env overrides not applied: %+v", cfg.Web)
+	}
+}
+
+func TestValidate_CustomTheme(t *testing.T) {
+	base := func() *Config {
+		return &Config{
+			Web:      WebConfig{BaseURL: "http://localhost:8080"},
+			Database: DatabaseConfig{Path: "./xmailman.db"},
+			SMTP:     SMTPConfig{TLS: "none"},
+		}
+	}
+	dir := t.TempDir()
+	cssPath := dir + "/custom.css"
+	if err := os.WriteFile(cssPath, []byte("body{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assetsDir := dir + "/assets"
+	if err := os.Mkdir(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := base()
+	cfg.Web.CustomCSS = cssPath
+	cfg.Web.CustomAssetsDir = assetsDir
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("valid custom theme paths: %v", err)
+	}
+
+	cfg = base()
+	cfg.Web.CustomCSS = dir + "/missing.css"
+	if err := cfg.Validate(); err == nil {
+		t.Error("missing custom_css accepted")
+	}
+	cfg = base()
+	cfg.Web.CustomCSS = assetsDir
+	if err := cfg.Validate(); err == nil {
+		t.Error("directory custom_css accepted")
+	}
+	cfg = base()
+	cfg.Web.CustomAssetsDir = dir + "/missing-assets"
+	if err := cfg.Validate(); err == nil {
+		t.Error("missing custom_assets_dir accepted")
+	}
+	cfg = base()
+	cfg.Web.CustomAssetsDir = cssPath
+	if err := cfg.Validate(); err == nil {
+		t.Error("file custom_assets_dir accepted")
+	}
+}
+
 func TestValidate_SMTPTLS(t *testing.T) {
 	base := func(tls string) *Config {
 		return &Config{
