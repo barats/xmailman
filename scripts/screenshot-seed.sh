@@ -38,7 +38,7 @@ echo "== seeding domain and lists =="
 run "$BIN" domain add news.example.org "Example News"
 run "$BIN" list create dev@news.example.org --type discussion --owner sarah@example.com --desc "Developer discussion — build on the platform"
 run "$BIN" list create announce@news.example.org --type newsletter --owner sarah@example.com --desc "Product announcements — releases and important news"
-run "$BIN" list create help@news.example.org --type discussion --owner sarah@example.com --moderate --desc "Community help — moderated support list"
+run "$BIN" list create help@news.example.org --type discussion --owner sarah@example.com --moderation-mode all --desc "Community help — moderated support list"
 
 echo "== seeding subscribers and roles =="
 run "$BIN" subscriber add dev@news.example.org priya@example.com

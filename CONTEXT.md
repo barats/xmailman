@@ -49,7 +49,7 @@ A property of a List that determines who can post and how posts are handled. Two
 _Avoid_: List category, list mode
 
 **Discussion**:
-A ListType for two-way lists. Subscribers can post. Has a single "moderation" toggle: when off, subscriber posts are delivered immediately and non-subscriber posts are rejected; when on, all posts are held for moderator approval.
+A ListType for two-way lists. Subscribers can post. Has a moderation mode: when off, subscriber posts are delivered immediately and non-subscriber posts are rejected; when first_post, posts from active subscribers are held until their first post is accepted; when all, every post is held for moderator approval.
 
 **Newsletter**:
 A ListType for one-way lists. Only designated senders (owners or an allowlist) can post; all other posts are rejected. Subscribers receive but cannot post.
@@ -61,6 +61,10 @@ _Avoid_: Pending message, queued message
 **Moderation Action**:
 One of Approve, Reject, or Discard, performed by an Owner or Moderator on a Held Message. Approve delivers the post to the list; Reject discards it and notifies the sender; Discard removes it without notifying the sender.
 _Avoid_: Decision, moderation decision
+
+**First-Post Moderation**:
+An optional Discussion rule that holds posts from active Subscribers until the Subscription has had its first post accepted on the List. Approving that Held Message delivers it and establishes the sender; Owners, Moderators, and Designated Senders are exempt. It is not a separate ListType or Moderation Action.
+_Avoid_: New-member moderation, allowlist
 
 **Audit Event**:
 An immutable record of a privileged action taken on an instance, List, or membership: a Moderation Action on a Held Message, a Subscription Approval, a membership or List Role change, a configuration change, or a List/Domain/Administrator lifecycle operation. Each Audit Event captures the action, the acting Subscriber, when it happened, and what it acted on. Kept forever; never edited or deleted. The record of record for accountability, not part of day-to-day user flow.

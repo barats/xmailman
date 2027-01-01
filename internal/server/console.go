@@ -467,25 +467,58 @@ func (s *Server) handleConsoleSettings(w http.ResponseWriter, r *http.Request, l
 	ctx := r.Context()
 	if r.Method == http.MethodPut {
 		var body struct {
-			Description  string             `json:"description"`
-			Instructions string             `json:"instructions"`
-			Settings     model.ListSettings `json:"settings"`
+			Description  string          `json:"description"`
+			Instructions string          `json:"instructions"`
+			Settings     json.RawMessage `json:"settings"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "invalid request body"})
 			return
 		}
-		if body.Settings.ReplyToMode == model.ReplyToSpecified && strings.TrimSpace(body.Settings.ReplyToAddress) == "" {
+		rawSettings := body.Settings
+		if len(rawSettings) == 0 {
+			rawSettings = json.RawMessage(`{}`)
+		}
+		var settingsIn struct {
+			model.ListSettings
+			ModerationEnabled *bool `json:"moderation_enabled"` // deprecated compatibility input
+		}
+		if err := json.Unmarshal(rawSettings, &settingsIn); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid request body"})
+			return
+		}
+		settings := settingsIn.ListSettings
+		if settingsIn.ModerationEnabled != nil {
+			w.Header().Set("Warning", `299 - "moderation_enabled is deprecated; use moderation_mode"`)
+			s.Logger.Warn("deprecated moderation_enabled setting; use moderation_mode", "list", l.Address())
+			if settings.ModerationMode == "" {
+				if *settingsIn.ModerationEnabled {
+					settings.ModerationMode = model.ModerationAll
+				} else {
+					settings.ModerationMode = model.ModerationOff
+				}
+			}
+		}
+		if settings.ModerationMode == "" {
+			settings.ModerationMode = model.ModerationOff
+		}
+		if settings.ReplyToMode == model.ReplyToSpecified && strings.TrimSpace(settings.ReplyToAddress) == "" {
 			writeJSON(w, 400, map[string]string{"error": "a reply-to address is required when reply-to mode is 'specified'"})
 			return
 		}
-		if body.Settings.BounceThreshold < 0 || body.Settings.HeldExpiryDays < 0 ||
-			body.Settings.MaxMessageSize < 0 || body.Settings.MaxAttachmentSize < 0 ||
-			body.Settings.ArchiveMaxAgeDays < 0 {
+		if settings.BounceThreshold < 0 || settings.HeldExpiryDays < 0 ||
+			settings.MaxMessageSize < 0 || settings.MaxAttachmentSize < 0 ||
+			settings.ArchiveMaxAgeDays < 0 {
 			writeJSON(w, 400, map[string]string{"error": "numeric settings cannot be negative"})
 			return
 		}
-		if err := s.Store.UpdateListSettings(ctx, l.ID, body.Settings); err != nil {
+		switch settings.ModerationMode {
+		case model.ModerationOff, model.ModerationFirstPost, model.ModerationAll:
+		default:
+			writeJSON(w, 400, map[string]string{"error": "moderation_mode must be off, first_post, or all"})
+			return
+		}
+		if err := s.Store.UpdateListSettings(ctx, l.ID, settings); err != nil {
 			writeJSON(w, 500, map[string]string{"error": "failed to update settings"})
 			return
 		}
@@ -497,7 +530,7 @@ func (s *Server) handleConsoleSettings(w http.ResponseWriter, r *http.Request, l
 			writeJSON(w, 500, map[string]string{"error": "failed to update settings"})
 			return
 		}
-		changed := l.Settings.ChangedFrom(body.Settings)
+		changed := l.Settings.ChangedFrom(settings)
 		if body.Description != l.Description {
 			changed = append(changed, "description")
 		}

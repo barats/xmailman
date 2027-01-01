@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"context"
+	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -115,13 +117,13 @@ func TestListCRUD(t *testing.T) {
 
 	// Update settings
 	newSettings := l.Settings
-	newSettings.ModerationEnabled = true
+	newSettings.ModerationMode = model.ModerationFirstPost
 	if err := s.UpdateListSettings(ctx, l.ID, newSettings); err != nil {
 		t.Fatalf("UpdateListSettings: %v", err)
 	}
 	updated, _ := s.GetListByID(ctx, l.ID)
-	if !updated.Settings.ModerationEnabled {
-		t.Errorf("ModerationEnabled = false, want true")
+	if updated.Settings.ModerationMode != model.ModerationFirstPost {
+		t.Errorf("ModerationMode = %q, want first_post", updated.Settings.ModerationMode)
 	}
 
 	// Delete
@@ -732,5 +734,157 @@ func TestDeleteListCascade(t *testing.T) {
 	}
 	if _, err := s.GetSubscriber(ctx, "alice@example.com"); err != nil {
 		t.Errorf("subscriber lost after list delete: %v", err)
+	}
+}
+
+func TestBackfillFirstPostFromArchive(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "xmailman.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.CreateDomain(ctx, "example.com", "")
+	l, _ := s.CreateList(ctx, "dev", d.ID, "example.com", "", model.ListTypeDiscussion)
+
+	alice, _ := s.GetOrCreateSubscriber(ctx, "alice@example.com")
+	aliceSub, _ := s.CreateSubscription(ctx, l.ID, alice.ID)
+	s.SetSubscriptionStatus(ctx, aliceSub.ID, model.SubscriptionStatusActive)
+	if err := s.ArchiveMessage(ctx, l.ID, "<1@x>", "first", "Alice@Example.com", []byte("x"), "t1", "x"); err != nil {
+		t.Fatal(err)
+	}
+
+	bob, _ := s.GetOrCreateSubscriber(ctx, "bob@example.com")
+	if _, err := s.CreateSubscription(ctx, l.ID, bob.ID); err != nil { // pending
+		t.Fatal(err)
+	}
+	if err := s.ArchiveMessage(ctx, l.ID, "<2@x>", "early", "bob@example.com", []byte("x"), "t2", "x"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A post from a previous subscription must not approve a new one.
+	carol, _ := s.GetOrCreateSubscriber(ctx, "carol@example.com")
+	oldSub, _ := s.CreateSubscription(ctx, l.ID, carol.ID)
+	s.SetSubscriptionStatus(ctx, oldSub.ID, model.SubscriptionStatusActive)
+	if err := s.ArchiveMessage(ctx, l.ID, "<3@x>", "old", "carol@example.com", []byte("x"), "t3", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSubscription(ctx, l.ID, carol.ID); err != nil {
+		t.Fatal(err)
+	}
+	newSub, _ := s.CreateSubscription(ctx, l.ID, carol.ID)
+	if err := s.SetSubscriptionStatus(ctx, newSub.ID, model.SubscriptionStatusActive); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	got, err := s.GetSubscription(ctx, l.ID, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FirstPostAt == nil {
+		t.Errorf("active subscriber with archived post did not get FirstPostAt backfilled")
+	}
+	got, err = s.GetSubscription(ctx, l.ID, bob.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FirstPostAt != nil {
+		t.Errorf("pending subscriber got FirstPostAt backfilled")
+	}
+	got, err = s.GetSubscription(ctx, l.ID, carol.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.FirstPostAt != nil {
+		t.Errorf("re-subscribed member was approved from an earlier subscription's archived post")
+	}
+}
+
+func TestMigrateModerationModeFromLegacySettings(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "xmailman.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.CreateDomain(ctx, "example.com", "")
+	allList, _ := s.CreateList(ctx, "all", d.ID, "example.com", "", model.ListTypeDiscussion)
+	offList, _ := s.CreateList(ctx, "off", d.ID, "example.com", "", model.ListTypeDiscussion)
+	newList, _ := s.CreateList(ctx, "new", d.ID, "example.com", "", model.ListTypeDiscussion)
+	missingList, _ := s.CreateList(ctx, "missing", d.ID, "example.com", "", model.ListTypeDiscussion)
+
+	settings := newList.Settings
+	settings.ModerationMode = model.ModerationFirstPost
+	if err := s.UpdateListSettings(ctx, newList.ID, settings); err != nil {
+		t.Fatal(err)
+	}
+
+	rewriteLegacy := func(l *model.List, setEnabled *bool) {
+		t.Helper()
+		current, err := s.GetListByID(ctx, l.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settingsJSON, err := json.Marshal(current.Settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(settingsJSON, &raw); err != nil {
+			t.Fatal(err)
+		}
+		delete(raw, "moderation_mode")
+		if setEnabled != nil {
+			value, _ := json.Marshal(*setEnabled)
+			raw["moderation_enabled"] = value
+		}
+		out, err := json.Marshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.db.Exec("UPDATE lists SET settings = ? WHERE id = ?", string(out), l.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyTrue, legacyFalse := true, false
+	rewriteLegacy(allList, &legacyTrue)
+	rewriteLegacy(offList, &legacyFalse)
+	rewriteLegacy(missingList, nil)
+
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	cases := []struct {
+		list *model.List
+		want model.ModerationMode
+	}{
+		{allList, model.ModerationAll},
+		{offList, model.ModerationOff},
+		{newList, model.ModerationFirstPost},
+		{missingList, model.ModerationOff},
+	}
+	for _, tc := range cases {
+		got, err := s.GetListByID(ctx, tc.list.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Settings.ModerationMode != tc.want {
+			t.Errorf("list %s ModerationMode = %q, want %q", tc.list.ListName, got.Settings.ModerationMode, tc.want)
+		}
 	}
 }

@@ -13,4 +13,8 @@ type Subscription struct {
 	BounceCount  int                `gorm:"not null;default:0"`
 	ConfirmedAt  *time.Time
 	CreatedAt    time.Time
+
+	// FirstPostAt is set when the subscription's first accepted post is
+	// archived. Nil until the member has posted; used by first-post moderation.
+	FirstPostAt *time.Time
 }

@@ -160,18 +160,33 @@ func (s *LMTPServer) cmdInfo(l *model.List) string {
 		"Posts: %s",
 		l.Address(), l.ListType, l.Description,
 		l.Settings.SubscriptionPolicy,
-		yesNo(l.Settings.ModerationEnabled),
+		moderationSummary(l),
 		postingRule(l))
+}
+
+func moderationSummary(l *model.List) string {
+	switch l.Settings.ModerationMode {
+	case model.ModerationAll:
+		return "all posts held for moderator approval"
+	case model.ModerationFirstPost:
+		return "first posts from new subscribers held for moderator approval"
+	default:
+		return "off"
+	}
 }
 
 func postingRule(l *model.List) string {
 	if l.ListType == model.ListTypeNewsletter {
 		return "only designated senders and owners may post"
 	}
-	if l.Settings.ModerationEnabled {
+	switch l.Settings.ModerationMode {
+	case model.ModerationAll:
 		return "all posts are held for moderator approval"
+	case model.ModerationFirstPost:
+		return "new subscribers' first posts are held for moderator approval; established subscribers may post; non-subscribers are rejected"
+	default:
+		return "subscribers may post; non-subscribers are rejected"
 	}
-	return "subscribers may post; non-subscribers are rejected"
 }
 
 func (s *LMTPServer) cmdSet(ctx context.Context, l *model.List, sender string, args []string) string {
@@ -328,11 +343,4 @@ func (s *LMTPServer) forwardToOwners(ctx context.Context, l *model.List, sender,
 func isContactCommand(line string) bool {
 	fields := strings.Fields(line)
 	return len(fields) > 0 && strings.EqualFold(fields[0], "contact")
-}
-
-func yesNo(b bool) string {
-	if b {
-		return "enabled"
-	}
-	return "disabled"
 }

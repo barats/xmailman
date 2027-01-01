@@ -97,7 +97,8 @@ Commands:
   domain remove <name>           Remove a virtual domain
   domain list                    List all domains
   list create <addr> --type <t>  Create a list (type: discussion or newsletter)
-       [--owner <email>] [--desc <text>] [--moderate]  Assign first owner / set description / enable moderation
+       [--owner <email>] [--desc <text>] [--moderation-mode <mode>]
+                                      Assign first owner / description / moderation (off|first_post|all)
   list delete <addr>             Delete a list (and all its data)
   list type <addr> <t>           Change a list's type (discussion|newsletter)
   list list [--domain <d>]       List lists
@@ -224,12 +225,24 @@ func applyListSetting(s *model.ListSettings, desc *string, descSet *bool, instr 
 	case "instructions":
 		*instr = val
 		*instrSet = true
+	case "moderation_mode":
+		switch model.ModerationMode(val) {
+		case model.ModerationOff, model.ModerationFirstPost, model.ModerationAll:
+			s.ModerationMode = model.ModerationMode(val)
+		default:
+			return true, fmt.Errorf("expected off, first_post, or all")
+		}
 	case "moderation_enabled":
+		fmt.Fprintln(os.Stderr, "warning: moderation_enabled is deprecated; use moderation_mode=off|first_post|all")
 		b, err := strconv.ParseBool(val)
 		if err != nil {
 			return true, fmt.Errorf("expected true or false")
 		}
-		s.ModerationEnabled = b
+		if b {
+			s.ModerationMode = model.ModerationAll
+		} else {
+			s.ModerationMode = model.ModerationOff
+		}
 	case "subject_prefix":
 		s.SubjectPrefix = val
 	case "footer_enabled":
@@ -661,7 +674,7 @@ func cmdList(args []string) int {
 	switch args[0] {
 	case "create":
 		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "usage: xmailman list create <addr> --type <discussion|newsletter> [--owner <email>] [--moderate]")
+			fmt.Fprintln(os.Stderr, "usage: xmailman list create <addr> --type <discussion|newsletter> [--owner <email>] [--desc <text>] [--moderation-mode <off|first_post|all>]")
 			return 1
 		}
 		listName, domain, err := parseListAddr(args[1])
@@ -672,7 +685,8 @@ func cmdList(args []string) int {
 		listType := model.ListTypeDiscussion
 		ownerEmail := ""
 		desc := ""
-		moderate := false
+		moderationMode := model.ModerationOff
+		moderationModeSet := false
 		for i := 2; i < len(args); i++ {
 			switch args[i] {
 			case "--type":
@@ -690,9 +704,26 @@ func cmdList(args []string) int {
 				if i < len(args) {
 					desc = args[i]
 				}
+			case "--moderation-mode":
+				i++
+				if i >= len(args) {
+					fmt.Fprintln(os.Stderr, "--moderation-mode requires off, first_post, or all")
+					return 1
+				}
+				moderationMode = model.ModerationMode(strings.ToLower(args[i]))
+				moderationModeSet = true
 			case "--moderate":
-				moderate = true
+				fmt.Fprintln(os.Stderr, "warning: --moderate is deprecated; use --moderation-mode all")
+				if !moderationModeSet {
+					moderationMode = model.ModerationAll
+				}
 			}
+		}
+		switch moderationMode {
+		case model.ModerationOff, model.ModerationFirstPost, model.ModerationAll:
+		default:
+			fmt.Fprintln(os.Stderr, "moderation mode must be off, first_post, or all")
+			return 1
 		}
 		d, err := s.GetDomain(ctx, domain)
 		if err != nil {
@@ -704,9 +735,9 @@ func cmdList(args []string) int {
 			fmt.Fprintln(os.Stderr, "create list:", err)
 			return 1
 		}
-		if moderate {
+		if moderationMode != model.ModerationOff {
 			settings := l.Settings
-			settings.ModerationEnabled = true
+			settings.ModerationMode = moderationMode
 			if err := s.UpdateListSettings(ctx, l.ID, settings); err != nil {
 				fmt.Fprintln(os.Stderr, "set moderation:", err)
 				return 1
@@ -803,7 +834,7 @@ func cmdList(args []string) int {
 		fmt.Printf("type: %s\n", l.ListType)
 		fmt.Printf("description: %s\n", l.Description)
 		fmt.Printf("instructions: %s\n", l.Instructions)
-		fmt.Printf("moderation_enabled: %v\n", st.ModerationEnabled)
+		fmt.Printf("moderation_mode: %s\n", st.ModerationMode)
 		fmt.Printf("subject_prefix: %s\n", st.SubjectPrefix)
 		fmt.Printf("footer_enabled: %v\n", st.FooterEnabled)
 		fmt.Printf("max_message_size: %d\n", st.MaxMessageSize)

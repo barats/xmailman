@@ -24,7 +24,7 @@ func consoleFixture(t *testing.T) (*Server, *sqlite.Store, string, *model.List, 
 
 	disc := setupList(t, st)
 	settings := disc.Settings
-	settings.ModerationEnabled = true
+	settings.ModerationMode = model.ModerationAll
 	if err := st.UpdateListSettings(ctx, disc.ID, settings); err != nil {
 		t.Fatalf("enable moderation: %v", err)
 	}

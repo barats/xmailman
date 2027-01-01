@@ -31,7 +31,7 @@ deliver() {
 echo "== seeding domain and lists =="
 run "$BIN" domain add lists.test "e2e test domain"
 run "$BIN" list create dev@lists.test --type discussion --owner owner@lists.test --desc "Development discussion list"
-run "$BIN" list create mod@lists.test --type discussion --owner owner@lists.test --moderate --desc "Moderated discussion list"
+run "$BIN" list create mod@lists.test --type discussion --owner owner@lists.test --moderation-mode all --desc "Moderated discussion list"
 run "$BIN" list create announce@lists.test --type newsletter --owner owner@lists.test --desc "Announcements only"
 
 echo "== seeding subscribers and roles =="

@@ -20,7 +20,7 @@ export interface ListInfo {
 	instructions: string;
 	list_type: string;
 	subscription_policy: string;
-	moderation_enabled: boolean;
+	moderation_mode: string;
 	digest_frequency: string;
 }
 
@@ -106,7 +106,7 @@ export interface ConsoleListInfo {
 }
 
 export interface ListSettings {
-	moderation_enabled: boolean;
+	moderation_mode: string;
 	subject_prefix: string;
 	footer_enabled: boolean;
 	max_message_size: number;

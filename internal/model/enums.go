@@ -13,6 +13,15 @@ const (
 	ListTypeNewsletter ListType = "newsletter"
 )
 
+// ModerationMode determines how a Discussion list moderates posts.
+type ModerationMode string
+
+const (
+	ModerationOff       ModerationMode = "off"
+	ModerationFirstPost ModerationMode = "first_post"
+	ModerationAll       ModerationMode = "all"
+)
+
 // SubscriptionPolicy determines how subscription requests are handled after
 // double opt-in confirmation.
 type SubscriptionPolicy string

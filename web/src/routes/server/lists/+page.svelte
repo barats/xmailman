@@ -35,7 +35,7 @@
 	let cType = $state('discussion');
 	let cDesc = $state('');
 	let cOwner = $state('');
-	let cModeration = $state(false);
+	let cModerationMode = $state('off');
 
 	// Per-row destructive state: address being deleted, type being changed.
 	let deleting = $state<string | null>(null);
@@ -65,12 +65,12 @@
 				list_type: cType,
 				description: cDesc,
 				first_owner_email: cOwner,
-				moderation: cModeration
+				moderation_mode: cModerationMode
 			});
 			cName = '';
 			cDesc = '';
 			cOwner = '';
-			cModeration = false;
+			cModerationMode = 'off';
 			await reload();
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not create list.';
@@ -159,12 +159,14 @@
 				/>
 			</div>
 			{#if cType === 'discussion'}
-				<label class="flex items-end gap-3 pb-1">
-					<input type="checkbox" class="size-4" bind:checked={cModeration} />
-					<span class="text-sm text-muted-foreground">
-						Hold all posts for approval (moderation)
-					</span>
-				</label>
+				<div class="space-y-1.5">
+					<Label for="list-moderation">Moderation</Label>
+					<Select id="list-moderation" bind:value={cModerationMode}>
+						<option value="off">Off · subscribers post directly</option>
+						<option value="first_post">First post only</option>
+						<option value="all">All posts · hold for approval</option>
+					</Select>
+				</div>
 			{/if}
 			<div class="sm:col-span-2">
 				<Button type="submit" disabled={busy}>Create list</Button>

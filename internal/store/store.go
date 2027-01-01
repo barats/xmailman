@@ -61,6 +61,9 @@ type Store interface {
 	ResetBounceCount(ctx context.Context, subID int64) error
 	ConfirmSubscription(ctx context.Context, subID int64, status model.SubscriptionStatus) error
 	IncrementBounceCount(ctx context.Context, subID int64) error
+	// MarkFirstPost records when a subscription's first accepted post was
+	// archived, leaving an existing timestamp untouched.
+	MarkFirstPost(ctx context.Context, subID int64, at time.Time) error
 	DeleteSubscription(ctx context.Context, listID, subscriberID int64) error
 
 	// Owner operations

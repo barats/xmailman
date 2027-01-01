@@ -469,7 +469,7 @@ export interface CreateListBody {
 	list_type: string;
 	description: string;
 	first_owner_email: string;
-	moderation: boolean;
+	moderation_mode: string;
 }
 
 export async function createAdminList(body: CreateListBody): Promise<{ address: string }> {

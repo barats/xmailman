@@ -319,7 +319,7 @@ func (s *Server) handleListInfo(w http.ResponseWriter, r *http.Request, l *model
 		"instructions":        l.Instructions,
 		"list_type":           string(l.ListType),
 		"subscription_policy": string(l.Settings.SubscriptionPolicy),
-		"moderation_enabled":  l.Settings.ModerationEnabled,
+		"moderation_mode":     string(l.Settings.ModerationMode),
 		"digest_frequency":    string(l.Settings.DigestFrequency),
 	})
 }

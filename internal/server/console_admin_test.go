@@ -13,7 +13,7 @@ import (
 
 // fullSettingsJSON is a complete ListSettings payload matching the shape the
 // console Settings form sends back on PUT (full replace).
-const fullSettingsJSON = `{"moderation_enabled":true,"subject_prefix":"[dev]","footer_enabled":true,"max_message_size":1000000,"archive_max_age_days":0,"digest_frequency":"weekly","subscription_policy":"moderated","reply_to_mode":"list","reply_to_address":"","welcome_email":true,"goodbye_email":true,"sender_held_notice":true,"owner_auto_disable_notice":false,"bounce_threshold":5,"held_expiry_days":7}`
+const fullSettingsJSON = `{"moderation_mode":"first_post","subject_prefix":"[dev]","footer_enabled":true,"max_message_size":1000000,"archive_max_age_days":0,"digest_frequency":"weekly","subscription_policy":"moderated","reply_to_mode":"list","reply_to_address":"","welcome_email":true,"goodbye_email":true,"sender_held_notice":true,"owner_auto_disable_notice":false,"bounce_threshold":5,"held_expiry_days":7}`
 
 func TestConsoleSettings(t *testing.T) {
 	_, st, baseURL, _, _ := consoleFixture(t)
@@ -42,15 +42,23 @@ func TestConsoleSettings(t *testing.T) {
 		t.Errorf("description = %q, want updated", l.Description)
 	}
 	if l.Settings.SubjectPrefix != "[dev]" || l.Settings.DigestFrequency != model.DigestWeekly ||
-		l.Settings.SubscriptionPolicy != model.SubscriptionPolicyModerated {
+		l.Settings.SubscriptionPolicy != model.SubscriptionPolicyModerated ||
+		l.Settings.ModerationMode != model.ModerationFirstPost {
 		t.Errorf("settings not updated: %+v", l.Settings)
 	}
 
 	// Validation: specified reply-to without an address is rejected.
-	bad := `{"description":"","settings":{"moderation_enabled":false,"subject_prefix":"","footer_enabled":true,"max_message_size":1000000,"archive_max_age_days":0,"digest_frequency":"daily","subscription_policy":"open","reply_to_mode":"specified","reply_to_address":"","welcome_email":true,"goodbye_email":true,"sender_held_notice":true,"owner_auto_disable_notice":false,"bounce_threshold":5,"held_expiry_days":14}}`
+	bad := `{"description":"","settings":{"moderation_mode":"off","subject_prefix":"","footer_enabled":true,"max_message_size":1000000,"archive_max_age_days":0,"digest_frequency":"daily","subscription_policy":"open","reply_to_mode":"specified","reply_to_address":"","welcome_email":true,"goodbye_email":true,"sender_held_notice":true,"owner_auto_disable_notice":false,"bounce_threshold":5,"held_expiry_days":14}}`
 	resp, _ = do(t, baseURL, "PUT", base, bad, ownerCookies)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("invalid settings status = %d, want 400", resp.StatusCode)
+	}
+
+	// Validation: unknown moderation mode is rejected.
+	badMode := `{"description":"","settings":` + strings.Replace(fullSettingsJSON, `"first_post"`, `"bogus"`, 1) + `}`
+	resp, _ = do(t, baseURL, "PUT", base, badMode, ownerCookies)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid moderation mode status = %d, want 400", resp.StatusCode)
 	}
 
 	// Moderator cannot read or edit settings.
@@ -59,6 +67,49 @@ func TestConsoleSettings(t *testing.T) {
 	resp, _ = do(t, baseURL, "GET", base, "", modCookies)
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("moderator get settings status = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestConsoleSettingsLegacyModerationCompatibility(t *testing.T) {
+	_, st, baseURL, _, _ := consoleFixture(t)
+	ctx := context.Background()
+	owner := makeSubscriber(t, st, "owner@example.com")
+	ownerCookies := login(t, st, baseURL, owner.Email)
+	base := "/api/console/lists/example.com/dev/settings"
+
+	// Legacy moderation_enabled is accepted and mapped with a warning.
+	resp, body := do(t, baseURL, "PUT", base,
+		`{"description":"","settings":{"moderation_enabled":true}}`, ownerCookies)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("legacy moderation_enabled status = %d, want 200; body=%s", resp.StatusCode, body)
+	}
+	if warning := resp.Header.Get("Warning"); !strings.Contains(warning, "moderation_enabled is deprecated") {
+		t.Errorf("missing deprecation Warning header: %q", warning)
+	}
+	l, _ := st.GetList(ctx, "dev", "example.com")
+	if l.Settings.ModerationMode != model.ModerationAll {
+		t.Errorf("ModerationMode = %q, want all from legacy true", l.Settings.ModerationMode)
+	}
+
+	// moderation_mode wins when both old and new fields are present.
+	resp, body = do(t, baseURL, "PUT", base,
+		`{"description":"","settings":{"moderation_enabled":true,"moderation_mode":"first_post"}}`, ownerCookies)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("new + legacy moderation status = %d, want 200; body=%s", resp.StatusCode, body)
+	}
+	l, _ = st.GetList(ctx, "dev", "example.com")
+	if l.Settings.ModerationMode != model.ModerationFirstPost {
+		t.Errorf("ModerationMode = %q, want first_post (new field wins)", l.Settings.ModerationMode)
+	}
+
+	// Missing mode with no legacy value defaults to off.
+	resp, body = do(t, baseURL, "PUT", base, `{"description":"","settings":{}}`, ownerCookies)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("empty settings status = %d, want 200; body=%s", resp.StatusCode, body)
+	}
+	l, _ = st.GetList(ctx, "dev", "example.com")
+	if l.Settings.ModerationMode != model.ModerationOff {
+		t.Errorf("ModerationMode = %q, want off by default", l.Settings.ModerationMode)
 	}
 }
 
